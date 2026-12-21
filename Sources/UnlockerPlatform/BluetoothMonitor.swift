@@ -7,7 +7,7 @@ import UnlockerCore
 public final class BluetoothMonitor: NSObject, SignalSource, @preconcurrency CBCentralManagerDelegate, @preconcurrency CBPeripheralDelegate {
     public var onSample: ((UUID, Double, TimeInterval) -> Void)?
     public var onDevices: (([NearbyDevice]) -> Void)?
-    public var onStatus: ((String) -> Void)?
+    public var onProblem: ((String?) -> Void)?
     public var onEvent: ((String, String) -> Void)?
     private var central: CBCentralManager!
     private var peripherals: [UUID: CBPeripheral] = [:]
@@ -91,12 +91,12 @@ public final class BluetoothMonitor: NSObject, SignalSource, @preconcurrency CBC
         switch central.state {
         case .poweredOn: message = "Bluetooth ready"
         case .poweredOff: message = "Bluetooth is off"
-        case .unauthorized: message = "Bluetooth permission denied. Enable Latch in System Settings."
-        case .unsupported: message = "Bluetooth LE is unavailable"
+        case .unauthorized: message = "Bluetooth access is off. Turn on Latch in System Settings, under Privacy & Security"
+        case .unsupported: message = "This Mac can’t use Bluetooth LE"
         case .resetting: message = "Bluetooth is restarting"
         default: message = "Waiting for Bluetooth"
         }
-        onStatus?(message)
+        onProblem?(central.state == .poweredOn ? nil : message)
         onEvent?("bluetoothState", message)
         if central.state != .poweredOn { connection.reset() }
         updateScan()

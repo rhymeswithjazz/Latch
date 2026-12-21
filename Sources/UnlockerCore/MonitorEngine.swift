@@ -1,10 +1,6 @@
 import Foundation
 import Observation
 
-public enum ActionOutcome: Equatable, Sendable {
-    case previewed(LockReason), requested(LockReason), confirmed, failed
-}
-
 public enum MonitorProblem: Int, CaseIterable, Sendable {
     case storage, settings, diagnostics
 }
@@ -19,10 +15,9 @@ public final class MonitorEngine {
     public private(set) var session: SessionState = .unknown
     public private(set) var paused = false
     public private(set) var scanning = false
-    public private(set) var signalSourceStatus = "Choose Scan to request Bluetooth access"
+    public private(set) var signalSourceProblem: String?
     public private(set) var calibrationPhase: CalibrationPhase = .idle
-    public private(set) var calibrationSaved = false
-    public private(set) var lastOutcome: ActionOutcome?
+    public private(set) var recentActions: [RecentAction] = []
     public private(set) var lastActionFailed = false
     public private(set) var problems: [MonitorProblem: String] = [:]
 
@@ -52,6 +47,7 @@ public final class MonitorEngine {
         do {
             let store = try openStore()
             self.store = store
+            recentActions = (try? store.loadRecentActions()) ?? []
             do {
                 configuration = try store.load()
                 settingsReadable = true
@@ -92,7 +88,7 @@ public final class MonitorEngine {
 
     public func start() {
         signal.onDevices = { [weak self] in self?.devices = $0 }
-        signal.onStatus = { [weak self] in self?.signalSourceStatus = $0 }
+        signal.onProblem = { [weak self] in self?.signalSourceProblem = $0 }
         signal.onEvent = { [weak self] in self?.record($0, ["detail": $1]) }
         signal.onSample = { [weak self] in self?.receive(id: $0, rssi: $1, time: $2) }
         sessionReader.onChange = { [weak self] in self?.sessionChanged($0) }
@@ -130,7 +126,7 @@ public final class MonitorEngine {
 
     public func select(_ device: NearbyDevice) {
         guard save({ $0.deviceID = device.id; $0.deviceName = device.name }) else { return }
-        interruptCalibration("The selected Watch changed. Start a new calibration.")
+        interruptCalibration("You chose a different Watch. Start the walk test again.")
         history.clear()
         configureMonitor()
         signal.select(device.id, passive: configuration.settings.passive)
@@ -145,10 +141,9 @@ public final class MonitorEngine {
             $0.automaticLocking = action != nil
             if let action { $0.departureAction = action }
         }) else { return }
-        interruptCalibration("Walk-away action changed. Start a new calibration.")
+        interruptCalibration("The walk-away action changed. Start the walk test again.")
         if configuration.departureAction != previous.departureAction {
             configureMonitor()
-            history.clearPreviews()
             record("departureActionChanged", ["action": configuration.departureAction.rawValue])
         }
         if configuration.automaticLocking != previous.automaticLocking {
@@ -157,35 +152,42 @@ public final class MonitorEngine {
         tick()
     }
 
-    public func toggleWalkAwayAction() {
-        setWalkAwayAction(walkAwayAction == nil ? configuration.departureAction : nil)
-    }
-
     public func setThreshold(_ threshold: Double) {
         guard canAdjustSignal, save({ $0.settings.threshold = threshold }) else { return }
-        interruptCalibration("Signal level changed.")
+        interruptCalibration("The walk-away point changed. Start the walk test again.")
         configureMonitor()
-        history.clearPreviews()
         record("signalLevelChanged", ["threshold": String(threshold)])
         tick()
     }
 
-    public func setTiming(weakSignalDelay: TimeInterval, missingSignalDelay: TimeInterval, passive: Bool) {
-        guard save({
-            $0.settings.weakSignalDelay = weakSignalDelay
-            $0.settings.missingSignalDelay = missingSignalDelay
-            $0.settings.passive = passive
-        }) else { return }
-        interruptCalibration("Settings changed. Start a new calibration to use these settings.")
-        configureMonitor()
+    public func setWeakSignalDelay(_ delay: TimeInterval) {
+        changeSettings { $0.weakSignalDelay = delay }
+    }
+
+    public func setMissingSignalDelay(_ delay: TimeInterval) {
+        changeSettings { $0.missingSignalDelay = delay }
+    }
+
+    public func setPassive(_ passive: Bool) {
+        guard changeSettings({ $0.passive = passive }) else { return }
         signal.select(selectedID, passive: passive)
-        record("settings", ["threshold": String(configuration.settings.threshold), "weakDelay": String(weakSignalDelay),
-                            "missingDelay": String(missingSignalDelay), "passive": String(passive)])
         tick()
     }
 
+    @discardableResult
+    private func changeSettings(_ change: (inout MonitorSettings) -> Void) -> Bool {
+        guard canChangeAction, save({ change(&$0.settings) }) else { return false }
+        interruptCalibration("The settings changed. Start the walk test again.")
+        configureMonitor()
+        let settings = configuration.settings
+        record("settings", ["threshold": String(settings.threshold), "weakDelay": String(settings.weakSignalDelay),
+                            "missingDelay": String(settings.missingSignalDelay), "passive": String(settings.passive)])
+        tick()
+        return true
+    }
+
     public func togglePaused() {
-        if !paused { interruptCalibration("Calibration stopped because monitoring was paused.") }
+        if !paused { interruptCalibration("The walk test stopped because Latch was paused.") }
         paused.toggle()
         monitor.setPaused(paused)
         record("pause", ["paused": String(paused)])
@@ -202,7 +204,6 @@ public final class MonitorEngine {
     public func startCalibration() {
         guard canCalibrate else { return }
         calibration.start(at: clock.uptime())
-        calibrationSaved = false
         history.clear()
         record("calibrationStarted")
         publish()
@@ -225,16 +226,14 @@ public final class MonitorEngine {
 
     public func cancelCalibration() {
         calibration.cancel()
-        calibrationSaved = false
         publish()
     }
 
     public func useCalibration() {
         guard case .review(let result) = calibration.phase,
               save({ $0.settings.threshold = result.threshold }) else { return }
+        calibration.cancel()
         configureMonitor()
-        history.clearPreviews()
-        calibrationSaved = true
         record("calibrationApplied", ["threshold": String(result.threshold)])
         tick()
     }
@@ -275,7 +274,6 @@ public final class MonitorEngine {
         case .review: calibration.cancel()
         case .idle, .failed: break
         }
-        calibrationSaved = false
         publish()
     }
 
@@ -305,7 +303,7 @@ public final class MonitorEngine {
     private func sessionChanged(_ value: SessionState) {
         guard value != monitor.session else { return }
         if value != .unlocked {
-            interruptCalibration("Calibration stopped because the screen saver started or the Mac locked, slept, or changed session. Return to your desk to restart.")
+            interruptCalibration("The walk test stopped because the screen saver started, or your Mac locked, slept or switched users.")
         }
         history.startSegment()
         process(monitor.updateSession(value))
@@ -321,25 +319,41 @@ public final class MonitorEngine {
         for effect in effects {
             switch effect {
             case .proposeLock(let reason):
-                lastOutcome = .previewed(reason)
-                history.addPreview(reason, date: clock.date())
+                if !isTestingSignal { remember(action, reason, .previewed) }
                 record("wouldLock", ["reason": reason.rawValue, "action": action.rawValue,
                                      "secondsSinceInput": secondsSinceInput])
             case .requestLock(let reason):
-                lastOutcome = .requested(reason)
+                remember(action, reason, .requested)
                 record("lockRequested", ["reason": reason.rawValue, "action": action.rawValue,
                                          "secondsSinceInput": secondsSinceInput])
                 perform(action)
             case .lockConfirmed:
-                lastOutcome = .confirmed
+                updateLatestAction(.confirmed)
                 lastActionFailed = false
                 record("lockConfirmed", ["action": action.rawValue])
             case .lockFailed:
-                lastOutcome = .failed
+                updateLatestAction(.failed)
                 lastActionFailed = monitor.session != .locked
                 record("lockFailed", ["action": action.rawValue])
             }
         }
+    }
+
+    private func remember(_ action: DepartureAction, _ reason: LockReason, _ result: RecentAction.Result) {
+        recentActions.insert(.init(date: clock.date(), action: action, reason: reason, result: result), at: 0)
+        recentActions = Array(recentActions.prefix(RecentAction.limit))
+        saveRecentActions()
+    }
+
+    private func updateLatestAction(_ result: RecentAction.Result) {
+        guard !recentActions.isEmpty else { return }
+        recentActions[0].result = result
+        saveRecentActions()
+    }
+
+    private func saveRecentActions() {
+        do { try store?.saveRecentActions(recentActions) }
+        catch { problems[.diagnostics] = "Could not save recent actions: \(error.localizedDescription)" }
     }
 
     private func perform(_ action: DepartureAction) {

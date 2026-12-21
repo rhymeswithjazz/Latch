@@ -80,7 +80,7 @@ The workflow publishes through GitHub Pages using Actions. The `github-pages` de
 1. Download the notarized ZIP from the release or copy the locally packaged ZIP.
 2. Quit any running Latch, unzip, and move `Latch.app` to `/Applications`.
 3. Open it and select and calibrate the Watch for that Mac. Set Launch at Login after placing it in its permanent location.
-4. Use **Check for Updates** in the menu bar. Enable **Include Test Builds** only if you want beta releases too.
+4. Use **Check Now** in the **General** tab of Settings. Turn on **Include test builds** in the **Advanced** tab only if you want beta releases too.
 
 Settings stay local to each Mac. Installing an update preserves `~/Library/Application Support/Unlocker/configuration.json` and the app's preferences. The old development app cannot bootstrap itself through Sparkle; install the first distribution build manually.
 

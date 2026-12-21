@@ -6,14 +6,15 @@ import Testing
 private final class FakeSignal: SignalSource {
     var onSample: ((UUID, Double, TimeInterval) -> Void)?
     var onDevices: (([NearbyDevice]) -> Void)?
-    var onStatus: ((String) -> Void)?
+    var onProblem: ((String?) -> Void)?
     var onEvent: ((String, String) -> Void)?
     var selected: UUID?
+    var selections = 0
     var monitoring = false
     var discovering = false
     func startDiscovery() { discovering = true }
     func stopDiscovery() { discovering = false }
-    func select(_ id: UUID?, passive: Bool) { selected = id }
+    func select(_ id: UUID?, passive: Bool) { selected = id; selections += 1 }
     func setMonitoring(_ enabled: Bool) { monitoring = enabled }
     func tick() {}
 }
@@ -44,6 +45,7 @@ private final class FakeStore: MonitorStore {
     var saveFails = false
     var recordFails = false
     var events: [String] = []
+    var recentActions: [RecentAction] = []
     init(_ configuration: SavedConfiguration) { self.configuration = configuration }
     func load() throws -> SavedConfiguration {
         if loadFails { throw CocoaError(.fileReadCorruptFile) }
@@ -53,6 +55,8 @@ private final class FakeStore: MonitorStore {
         if saveFails { throw CocoaError(.fileWriteOutOfSpace) }
         self.configuration = configuration
     }
+    func loadRecentActions() throws -> [RecentAction] { recentActions }
+    func saveRecentActions(_ actions: [RecentAction]) throws { recentActions = actions }
     func record(_ event: String, fields: [String: String]) throws {
         if recordFails { throw CocoaError(.fileWriteOutOfSpace) }
         events.append(event)
@@ -110,7 +114,7 @@ func walkingAwayRunsOnlyTheSelectedActionOnce(action: DepartureAction) async {
     #expect(rig.lock.runs == (action == .lockScreen ? 1 : 0))
     #expect(rig.saver.runs == (action == .startScreenSaver ? 1 : 0))
     rig.change(to: action.confirmingSession)
-    #expect(rig.engine.lastOutcome == .confirmed)
+    #expect(rig.engine.recentActions.first?.result == .confirmed)
     #expect(!rig.signal.monitoring)
     await rig.pass(60)
     #expect(rig.lock.runs + rig.saver.runs == 1)
@@ -132,8 +136,8 @@ func walkingAwayRunsOnlyTheSelectedActionOnce(action: DepartureAction) async {
     await rig.pass(5, rssi: -50)
     await rig.pass(40)
     #expect(rig.lock.runs == 0)
-    #expect(rig.engine.lastOutcome == .previewed(.missingSignal))
-    #expect(rig.engine.history.previews.count == 1)
+    #expect(rig.engine.recentActions.map(\.result) == [.previewed])
+    #expect(rig.engine.recentActions.first?.reason == .missingSignal)
 }
 
 @Test @MainActor func lateLockIsConfirmedAndNextWalkAwayStillLocks() async {
@@ -144,7 +148,7 @@ func walkingAwayRunsOnlyTheSelectedActionOnce(action: DepartureAction) async {
     guard case .fault = rig.engine.state else { Issue.record("Expected a visible failure"); return }
 
     rig.change(to: .locked)
-    #expect(rig.engine.lastOutcome == .confirmed)
+    #expect(rig.engine.recentActions.first?.result == .confirmed)
     #expect(!rig.engine.lastActionFailed)
     rig.change(to: .unlocked)
     await rig.pass(5, rssi: -50)
@@ -158,7 +162,7 @@ func walkingAwayRunsOnlyTheSelectedActionOnce(action: DepartureAction) async {
     rig.lock.fails = true
     await rig.pass(5, rssi: -50)
     await rig.pass(30)
-    #expect(rig.engine.lastOutcome == .failed)
+    #expect(rig.engine.recentActions.first?.result == .failed)
     await rig.pass(5, rssi: -50)
     #expect(rig.engine.state == .armed)
     #expect(rig.engine.lastActionFailed)
@@ -255,10 +259,36 @@ func walkingAwayRunsOnlyTheSelectedActionOnce(action: DepartureAction) async {
     await rig.pass(40)
     #expect(rig.saver.runs == 0)
 
-    rig.engine.toggleWalkAwayAction()
+    rig.engine.setWalkAwayAction(rig.engine.configuration.departureAction)
     #expect(rig.engine.walkAwayAction == .startScreenSaver)
     await rig.pass(5, rssi: -50)
     await rig.pass(30)
     #expect(rig.saver.runs == 1)
     #expect(rig.lock.runs == 0)
+}
+
+@Test @MainActor func recentActionsKeepTheLatestFewAndSurviveRelaunch() async {
+    let rig = Rig()
+    for _ in 0 ... RecentAction.limit {
+        await rig.pass(5, rssi: -50)
+        await rig.pass(30)
+        rig.change(to: .locked)
+        rig.change(to: .unlocked)
+    }
+    let recent = rig.engine.recentActions
+    #expect(recent.count == RecentAction.limit)
+    #expect(recent == recent.sorted { $0.date > $1.date })
+    #expect(recent.allSatisfy { $0.result == .confirmed && $0.reason == .missingSignal })
+    #expect(Rig { $0.recentActions = rig.store.recentActions }.engine.recentActions == recent)
+}
+
+@Test @MainActor func changingADelayKeepsTheConnection() {
+    let rig = Rig()
+    let before = rig.signal.selections
+    rig.engine.setWeakSignalDelay(15)
+    rig.engine.setMissingSignalDelay(60)
+    #expect(rig.store.configuration.settings == MonitorSettings(weakSignalDelay: 15, missingSignalDelay: 60))
+    #expect(rig.signal.selections == before)
+    rig.engine.setPassive(true)
+    #expect(rig.signal.selections == before + 1)
 }

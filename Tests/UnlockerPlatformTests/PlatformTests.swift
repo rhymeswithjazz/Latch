@@ -34,6 +34,10 @@ import UnlockerCore
     let configuration = SavedConfiguration(deviceID: UUID(), deviceName: "My Watch")
     try store.save(configuration)
     #expect(try store.load() == configuration)
+    #expect(try store.loadRecentActions().isEmpty)
+    let recent = [RecentAction(date: Date(timeIntervalSince1970: 1), action: .lockScreen, reason: .fadedSignal, result: .confirmed)]
+    try store.saveRecentActions(recent)
+    #expect(try store.loadRecentActions() == recent)
     try store.record("sample", fields: ["rssi": "-50"])
     try store.record("wouldLock", fields: [:])
     #expect(FileManager.default.fileExists(atPath: directory.appendingPathComponent("diagnostics.previous.jsonl").path))

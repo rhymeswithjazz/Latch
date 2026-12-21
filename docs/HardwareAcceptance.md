@@ -6,7 +6,7 @@ Use the signed prototype, record the Mac model, macOS build, Watch model, watchO
 
 ## Session and lock function
 
-1. Start unlocked and confirm diagnostics says Select your Watch or Waiting for a nearby reading, not Suspended.
+1. Start unlocked and confirm Settings says Choose your Watch or Looking for your Watch, not Latch is resting.
 2. Click Lock Now. Unlock normally, then check for `lockRequested` followed by `lockConfirmed`. A `lockFailed` event blocks acceptance.
 3. Repeat with the screen saver password delay set to a non-immediate value. Lock Now must still lock immediately. Restore the original setting after testing.
 4. Lock manually, sleep/wake, close/open the lid, and switch users. Confirm observation suspends and only rearms after a fresh nearby reading. Confirm no repeated lock loop after manual unlock without the Watch nearby.
