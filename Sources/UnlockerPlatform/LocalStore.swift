@@ -2,15 +2,18 @@ import Foundation
 import UnlockerCore
 
 @MainActor
-public final class LocalStore {
+public final class LocalStore: MonitorStore {
     public let directory: URL
     public var traceURL: URL { directory.appendingPathComponent("diagnostics.jsonl") }
     public var configurationURL: URL { directory.appendingPathComponent("configuration.json") }
+    public static var defaultDirectory: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Unlocker", isDirectory: true)
+    }
     private let maximumTraceBytes: UInt64
 
     public init(directory: URL? = nil, maximumTraceBytes: UInt64 = 5_000_000) throws {
-        self.directory = directory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Unlocker", isDirectory: true)
+        self.directory = directory ?? Self.defaultDirectory
         self.maximumTraceBytes = maximumTraceBytes
         try FileManager.default.createDirectory(at: self.directory, withIntermediateDirectories: true,
                                                attributes: [.posixPermissions: 0o700])
@@ -27,7 +30,7 @@ public final class LocalStore {
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: configurationURL.path)
     }
 
-    public func record(_ event: String, fields: [String: String] = [:]) throws {
+    public func record(_ event: String, fields: [String: String]) throws {
         if let attributes = try? FileManager.default.attributesOfItem(atPath: traceURL.path),
            let size = attributes[.size] as? UInt64, size >= maximumTraceBytes {
             let previous = directory.appendingPathComponent("diagnostics.previous.jsonl")

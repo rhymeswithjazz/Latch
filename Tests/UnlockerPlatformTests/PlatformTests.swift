@@ -35,7 +35,7 @@ import UnlockerCore
     try store.save(configuration)
     #expect(try store.load() == configuration)
     try store.record("sample", fields: ["rssi": "-50"])
-    try store.record("wouldLock")
+    try store.record("wouldLock", fields: [:])
     #expect(FileManager.default.fileExists(atPath: directory.appendingPathComponent("diagnostics.previous.jsonl").path))
     let entry = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: store.traceURL))
     #expect(entry["event"] == "wouldLock")

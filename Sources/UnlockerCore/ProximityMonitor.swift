@@ -1,6 +1,8 @@
 import Foundation
 
 public struct MonitorSettings: Codable, Equatable, Sendable {
+    public static let fadedSignalDelay: TimeInterval = 8
+
     public var threshold: Double
     public var weakSignalDelay: TimeInterval
     public var missingSignalDelay: TimeInterval
@@ -26,7 +28,7 @@ public enum SessionState: String, Sendable {
 }
 
 public enum LockReason: String, Codable, Sendable {
-    case weakSignal, missingSignal, manual
+    case weakSignal, fadedSignal, missingSignal, manual
 }
 
 public enum MonitorState: Equatable, Sendable {
@@ -60,6 +62,7 @@ public struct ProximityMonitor: Sendable {
     private var pendingLockAt: TimeInterval?
     private var proposal: LockReason?
     private var failure: String?
+    private var unconfirmed = false
 
     public init(settings: MonitorSettings = .init(), diagnosticOnly: Bool = true) {
         self.settings = settings
@@ -73,7 +76,7 @@ public struct ProximityMonitor: Sendable {
         available = lockAvailable
         self.departureAction = departureAction
         resetReadings()
-        failure = nil
+        clearFailure()
         refreshState()
     }
 
@@ -91,10 +94,11 @@ public struct ProximityMonitor: Sendable {
 
     public mutating func updateSession(_ value: SessionState) -> [MonitorEffect] {
         guard value != session else { return [] }
-        let expectedSession: SessionState = departureAction == .lockScreen ? .locked : .screenSaver
-        let confirmed = pendingLockAt != nil && value == expectedSession
+        let awaitingConfirmation = pendingLockAt != nil || unconfirmed
+        let confirmed = awaitingConfirmation && value == departureAction.confirmingSession
         session = value
         resetReadings()
+        clearFailure()
         if confirmed { pendingLockAt = nil }
         refreshState()
         return confirmed ? [.lockConfirmed] : []
@@ -102,7 +106,7 @@ public struct ProximityMonitor: Sendable {
 
     public mutating func receive(rssi: Double, at now: TimeInterval) {
         guard now.isFinite, rssi.isFinite, (-127 ... -1).contains(rssi),
-              canMonitor, pendingLockAt == nil, failure == nil else { return }
+              canMonitor, pendingLockAt == nil else { return }
         if let last = lastSampleTime, now < last { return }
         lastSampleGap = lastSampleTime.map { now - $0 }
         if let last = lastSampleTime, now - last > 3 {
@@ -114,38 +118,37 @@ public struct ProximityMonitor: Sendable {
         samples.append((now, rssi))
         if samples.count > 20 { samples.removeFirst(samples.count - 20) }
         smoothedRSSI = samples.map(\.rssi).reduce(0, +) / Double(samples.count)
-        if let signal = smoothedRSSI, signal >= settings.threshold {
+        if !signalIsWeak {
             armed = true
             weakSince = nil
             proposal = nil
+            clearFailure()
         } else if armed && weakSince == nil {
             weakSince = now
         }
         refreshState()
     }
 
-    public mutating func tick(at now: TimeInterval) -> [MonitorEffect] {
-        let confirmationDelay: TimeInterval = departureAction == .lockScreen ? 3 : 10
-        if let requested = pendingLockAt, now - requested >= confirmationDelay {
-            pendingLockAt = nil
-            failure = departureAction == .lockScreen
-                ? "Lock was not confirmed. Check the Mac, then retry Lock Now."
-                : "Screen saver start was not confirmed. Retry Start Screen Saver Now."
-            refreshState()
+    public mutating func tick(at now: TimeInterval, secondsSinceInput: TimeInterval = .infinity) -> [MonitorEffect] {
+        if let requested = pendingLockAt, now - requested >= departureAction.confirmationDelay {
+            fail(departureAction.unconfirmedMessage)
+            unconfirmed = true
             return [.lockFailed]
         }
         guard canMonitor, armed, failure == nil, pendingLockAt == nil,
               proposal == nil, let last = lastSampleTime else { return [] }
-        if now - last >= settings.missingSignalDelay {
+        let silence = now - last
+        // Input never holds this one off: someone else using the Mac must not keep it unlocked.
+        if silence >= settings.missingSignalDelay {
             return trigger(.missingSignal, at: now)
         }
-        // Silence is not sustained weak signal; use the longer loss timeout.
-        if now - last > 3 {
+        if silence > 3 {
             weakSince = nil
             refreshState()
-            return []
+            let delay = MonitorSettings.fadedSignalDelay
+            return signalIsWeak && min(silence, secondsSinceInput) >= delay ? trigger(.fadedSignal, at: now) : []
         }
-        if let weakSince, now - weakSince >= settings.weakSignalDelay {
+        if let weakSince, min(now - weakSince, secondsSinceInput) >= settings.weakSignalDelay {
             return trigger(.weakSignal, at: now)
         }
         return []
@@ -153,7 +156,7 @@ public struct ProximityMonitor: Sendable {
 
     public mutating func manualLock(at now: TimeInterval) -> [MonitorEffect] {
         guard session == .unlocked, available, pendingLockAt == nil else { return [] }
-        failure = nil
+        clearFailure()
         pendingLockAt = now
         refreshState()
         return [.requestLock(.manual)]
@@ -161,12 +164,24 @@ public struct ProximityMonitor: Sendable {
 
     public mutating func lockInvocationFailed() -> [MonitorEffect] {
         guard pendingLockAt != nil else { return [] }
-        pendingLockAt = nil
-        failure = departureAction == .lockScreen
-            ? "The macOS lock function failed. Monitoring is stopped."
-            : "The screen saver could not start. Monitoring is stopped."
-        refreshState()
+        fail(departureAction.invocationFailedMessage)
         return [.lockFailed]
+    }
+
+    private mutating func fail(_ message: String) {
+        pendingLockAt = nil
+        resetReadings()
+        failure = message
+        refreshState()
+    }
+
+    private mutating func clearFailure() {
+        failure = nil
+        unconfirmed = false
+    }
+
+    private var signalIsWeak: Bool {
+        smoothedRSSI.map { $0 < settings.threshold } ?? false
     }
 
     private var canMonitor: Bool {
@@ -199,8 +214,7 @@ public struct ProximityMonitor: Sendable {
         if let failure { state = .fault(failure) }
         else if pendingLockAt != nil { state = .verifyingLock }
         else if !available {
-            state = .fault(departureAction == .lockScreen
-                ? "The macOS lock function is unavailable." : "The macOS screen saver is unavailable.")
+            state = .fault(departureAction.unavailableMessage)
         }
         else if !settings.isValid { state = .fault("Invalid monitoring settings.") }
         else if paused { state = .paused }

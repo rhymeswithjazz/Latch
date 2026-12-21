@@ -5,7 +5,7 @@ import UnlockerCore
 import UnlockerPlatform
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
     let model = AppModel()
     let updater = SoftwareUpdater()
     private var windowController: NSWindowController?
@@ -14,8 +14,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         updater.start()
+        model.start()
         installStatusItem()
-        showSettings()
+        if model.needsSetup { showSettings() }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -33,8 +34,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             window.setContentSize(NSSize(width: 650, height: 680))
             window.contentMinSize = NSSize(width: 600, height: 560)
             window.isReleasedWhenClosed = false
+            if !window.setFrameUsingName("UnlockerDiagnostics") { window.center() }
             window.setFrameAutosaveName("UnlockerDiagnostics")
-            window.center()
+            window.delegate = self
             windowController = NSWindowController(window: window)
         }
         windowController?.showWindow(nil)
@@ -43,27 +45,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        model.isWindowVisible = windowController?.window?.occlusionState.contains(.visible) == true
+    }
+
     private func installStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem = item
         item.isVisible = true
         observeMenuBarState()
         item.button?.toolTip = "Latch — Watch proximity"
-        item.button?.setAccessibilityLabel("Latch")
         let menu = NSMenu()
         menu.delegate = self
         menu.autoenablesItems = false
         item.menu = menu
         menuNeedsUpdate(menu)
-        model.recordMenuBarStatus(visible: item.isVisible, hasButton: item.button != nil,
-                                  hasImage: item.button?.image != nil)
+        model.engine.record("menuBarRegistered", ["visible": String(item.isVisible), "hasButton": String(item.button != nil),
+                                                  "hasImage": String(item.button?.image != nil)])
     }
 
     private func observeMenuBarState() {
         withObservationTracking {
-            statusItem?.button?.image = Self.latchImage(paused: model.paused)
+            let icon = model.menuBarIcon
+            statusItem?.button?.image = Self.image(for: icon)
+            statusItem?.button?.setAccessibilityLabel(icon == .needsAttention ? "Latch needs attention" : "Latch")
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.observeMenuBarState() }
+        }
+    }
+
+    private static func image(for icon: MenuBarIcon) -> NSImage? {
+        switch icon {
+        case .watching: latchImage(paused: false)
+        case .paused: latchImage(paused: true)
+        case .needsAttention:
+            NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: "Latch needs attention")
         }
     }
 
@@ -85,17 +101,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
+        model.refreshLive()
         menu.removeAllItems()
-        for title in [model.automaticLocking ? "Latch · \(model.automaticModeTitle) on" : "Latch · Preview mode", model.status, "\(model.selectedName) · \(model.signal)"] {
+        var titles = [model.automatic ? "Latch · \(model.action.automaticModeTitle) on" : "Latch · \(model.action.automaticModeTitle) off",
+                      model.status, "\(model.selectedName) · \(model.signal)"]
+        if model.engine.lastActionFailed { titles.insert("Last attempt: \(model.action.failedTitle)", at: 1) }
+        for title in titles {
             let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
             item.isEnabled = false
             menu.addItem(item)
         }
         menu.addItem(.separator())
         addItem("Settings…", action: #selector(showSettings), to: menu)
-        addItem(model.paused ? "Resume Monitoring" : "Pause Monitoring", action: #selector(togglePaused), to: menu)
-        addItem(model.automaticLocking ? "Turn Off \(model.automaticModeTitle)" : "Turn On \(model.automaticModeTitle)", action: #selector(toggleAutomaticLocking), enabled: model.automaticLocking || model.canEnableAutomaticLocking, to: menu)
-        addItem(model.manualActionTitle, action: #selector(lockNow), enabled: model.canLock, to: menu)
+        addItem(model.engine.paused ? "Resume Monitoring" : "Pause Monitoring", action: #selector(togglePaused), to: menu)
+        addItem("Turn \(model.automatic ? "Off" : "On") \(model.action.automaticModeTitle)", action: #selector(toggleWalkAwayAction),
+                enabled: model.engine.canChangeAction, to: menu)
+        addItem(model.action.manualTitle, action: #selector(runActionNow), enabled: model.engine.canRunAction, to: menu)
         menu.addItem(.separator())
         addItem("Check for Updates…", action: #selector(checkForUpdates), enabled: updater.canCheckForUpdates, to: menu)
         addItem("Reveal Diagnostic Logs", action: #selector(revealLogs), to: menu)
@@ -109,9 +130,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(item)
     }
 
-    @objc private func togglePaused() { model.togglePaused() }
-    @objc private func toggleAutomaticLocking() { model.setAutomaticLocking(!model.automaticLocking) }
-    @objc private func lockNow() { model.lockNow() }
+    @objc private func togglePaused() { model.engine.togglePaused() }
+    @objc private func toggleWalkAwayAction() { model.engine.toggleWalkAwayAction() }
+    @objc private func runActionNow() { model.engine.runActionNow() }
     @objc private func checkForUpdates() { updater.checkForUpdates() }
     @objc private func revealLogs() { model.revealDiagnostics() }
     @objc private func quit() { NSApp.terminate(nil) }
@@ -140,9 +161,9 @@ private struct SettingsView: View {
     @State private var deviceSearch = ""
     @State private var changingWatch = false
 
-    private var matchingDevices: [UnlockerPlatform.NearbyDevice] {
+    private var matchingDevices: [NearbyDevice] {
         let query = deviceSearch.trimmingCharacters(in: .whitespacesAndNewlines)
-        return model.devices.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) || $0.id.uuidString.localizedCaseInsensitiveContains(query) }
+        return model.live.devices.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) || $0.id.uuidString.localizedCaseInsensitiveContains(query) }
     }
 
     var body: some View {
@@ -150,42 +171,46 @@ private struct SettingsView: View {
             VStack(alignment: .leading, spacing: 18) {
                 Text("Watch proximity").font(.largeTitle.bold())
                 Text("Latch runs from the latch icon in your menu bar.").foregroundStyle(.secondary)
-                Text(model.modeDescription)
-                    .foregroundStyle(.secondary)
                 GroupBox {
                     VStack(alignment: .leading, spacing: 8) {
-                        Picker("When I walk away", selection: Binding(get: { model.departureAction }, set: { model.setDepartureAction($0) })) {
-                            Text("Lock Screen").tag(DepartureAction.lockScreen)
-                            Text("Start Screen Saver").tag(DepartureAction.startScreenSaver)
+                        Picker("When I walk away", selection: Binding(get: { model.engine.walkAwayAction }, set: { model.engine.setWalkAwayAction($0) })) {
+                            Text("Do Nothing").tag(DepartureAction?.none)
+                            ForEach(DepartureAction.allCases, id: \.self) { Text($0.title).tag(Optional($0)) }
                         }
-                        .disabled(!model.canChangeDepartureAction)
-                        if model.departureAction == .startScreenSaver {
+                        .disabled(!model.engine.canChangeAction)
+                        switch model.engine.walkAwayAction {
+                        case nil:
+                            Text("Latch only shows when it would \(model.action.verb), under Action previews.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        case .startScreenSaver:
                             Text("Uses your macOS screen saver. Your Lock Screen settings control when a password is required.")
                                 .font(.caption).foregroundStyle(.secondary)
+                        case .lockScreen:
+                            EmptyView()
                         }
-                        Toggle(model.automaticToggleTitle, isOn: Binding(get: { model.automaticLocking }, set: { model.setAutomaticLocking($0) }))
-                            .disabled(!model.automaticLocking && !model.canEnableAutomaticLocking)
                         Text(model.status).font(.headline)
                         Text("\(model.selectedName) · \(model.signal)")
-                        if let age = model.sampleAge {
+                        if let age = model.live.sampleAge {
                             Text("Last valid sample \(Int(age)) seconds ago").font(.caption).foregroundStyle(.secondary)
                         }
                         Text(model.lastEvent).font(.caption)
                         HStack {
-                            Button(model.paused ? "Resume" : "Pause") { model.togglePaused() }
+                            Button(model.engine.paused ? "Resume" : "Pause") { model.engine.togglePaused() }
+                            Spacer()
+                            Button("Quit Latch") { NSApp.terminate(nil) }
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }
-                if let error = model.error { Text(error).foregroundStyle(.red).textSelection(.enabled) }
-                DisclosureGroup(model.selectedID == nil ? "Select your Watch" : "\(model.selectedName) · Change Watch", isExpanded: Binding(get: { model.selectedID == nil || changingWatch }, set: { changingWatch = $0 })) {
+                ForEach(model.problems, id: \.self) { Text($0).foregroundStyle(.red).textSelection(.enabled) }
+                DisclosureGroup(model.engine.selectedID == nil ? "Select your Watch" : "\(model.selectedName) · Change Watch", isExpanded: Binding(get: { model.engine.selectedID == nil || changingWatch }, set: { changingWatch = $0 })) {
                     VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Text("Select your Watch").font(.headline)
                         Spacer()
-                        Button(model.scanning ? "Scanning…" : "Scan for 60 seconds") { model.scan() }
-                            .disabled(model.scanning)
+                        Button(model.engine.scanning ? "Scanning…" : "Scan for 60 seconds") { model.engine.scan() }
+                            .disabled(model.engine.scanning)
                     }
-                    Text(model.bluetoothStatus).font(.caption).foregroundStyle(.secondary)
+                    Text(model.engine.signalSourceStatus).font(.caption).foregroundStyle(.secondary)
                     Text("Use the same Apple Account on both devices. Move your Watch closer and farther away to identify its signal. Names alone do not prove identity.")
                         .font(.caption).foregroundStyle(.secondary)
                     TextField("Search by name or device ID", text: $deviceSearch)
@@ -193,11 +218,11 @@ private struct SettingsView: View {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 0) {
                             ForEach(matchingDevices) { device in
-                                let stale = model.observationTime - device.lastSeen > 60
+                                let stale = model.live.uptime - device.lastSeen > 60
                                 HStack(spacing: 12) {
                                     VStack(alignment: .leading, spacing: 4) {
                                         Text(device.name)
-                                            .fontWeight(device.id == model.selectedID ? .semibold : .regular)
+                                            .fontWeight(device.id == model.engine.selectedID ? .semibold : .regular)
                                             .lineLimit(1)
                                         Text(device.id.uuidString)
                                             .font(.caption2.monospaced()).foregroundStyle(.secondary)
@@ -208,9 +233,9 @@ private struct SettingsView: View {
                                         .font(.caption.monospacedDigit())
                                         .foregroundStyle(.secondary)
                                         .frame(width: 70, alignment: .trailing)
-                                    Button(device.id == model.selectedID ? "Selected" : "Select") { model.select(device) }
+                                    Button(device.id == model.engine.selectedID ? "Selected" : "Select") { model.engine.select(device) }
                                         .frame(width: 70)
-                                        .disabled(!model.canSelect || stale || device.id == model.selectedID)
+                                        .disabled(!model.engine.canSave || stale || device.id == model.engine.selectedID)
                                 }
                                 .frame(height: 56)
                                 Divider()
@@ -235,12 +260,16 @@ private struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 10) {
                     Stepper("Weak signal delay: \(Int(model.weakDelay)) seconds", value: $model.weakDelay, in: 1 ... 60)
                     Stepper("Missing signal delay: \(Int(model.missingDelay)) seconds", value: $model.missingDelay, in: 5 ... 300, step: 5)
+                    Text("If the signal was already weak when it stopped, Latch waits only \(Int(MonitorSettings.fadedSignalDelay)) seconds. Typing or using the mouse holds Latch off until the missing signal delay runs out.")
+                        .font(.caption).foregroundStyle(.secondary)
                     Toggle("Passive scanning", isOn: $model.passive)
                     Text("Passive scanning avoids holding a connection, but readings may arrive less often.")
                         .font(.caption).foregroundStyle(.secondary)
-                    Button("Save advanced settings") { model.applySettings() }.disabled(!model.canSelect)
+                    Button("Save advanced settings") {
+                        model.engine.setTiming(weakSignalDelay: model.weakDelay, missingSignalDelay: model.missingDelay, passive: model.passive)
+                    }.disabled(!model.engine.canSave)
                     Divider()
-                    Button(model.manualActionTitle) { model.lockNow() }.disabled(!model.canLock)
+                    Button(model.action.manualTitle) { model.engine.runActionNow() }.disabled(!model.engine.canRunAction)
                     Text("This runs the selected action now. The guided test only previews it.").font(.caption).foregroundStyle(.secondary)
                     }
                 }

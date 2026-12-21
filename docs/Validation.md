@@ -84,3 +84,27 @@ Local validation passes 34 Swift tests and 25 Python tests. The update flow betw
 Added a saved choice between Lock Screen and Start Screen Saver. Older settings keep Lock Screen. The settings window, menu command, calibration copy, and previews follow the selected action. Starting the saver uses the system ScreenSaverEngine app. Its start notification confirms the request, and monitoring stays suspended while it runs. Password timing follows macOS settings.
 
 All 39 Swift tests and 25 Python release tests pass. The universal development app builds for arm64 and x86_64. New checks cover settings migration and persistence, action changes discarding old readings, distinct lock and screen saver confirmations, confirmation timeout and retry, and fresh-signal requirements after dismissal. Actual screen saver launch, start/stop notification delivery, and password timing still need a manual check on supported macOS versions.
+
+## Monitoring engine and recovery fixes
+
+Moved monitoring out of the app model into `MonitorEngine`, which tests drive with a simulated Watch, session, clock, and store. Fixed monitoring staying stopped after an unconfirmed action, the chart redrawing while Settings is hidden, the lost window position, and errors that never cleared. Latch now stops scanning once the Watch connects and leaves a pending connection open for 60 seconds instead of cancelling it after 10.
+
+Replaced the separate walk-away switch with a **Do Nothing** choice in the **When I walk away** menu. The signal test now pauses the action and resumes it by itself.
+
+All 56 Swift tests and 25 Python tests pass, and the universal app builds. The replay tests use 29 recorded walk-aways and 13 recorded dropouts, stored as relative times and signal levels only. In a simulated run, the app used about 0.3% CPU with Settings closed and 1.8% with it open.
+
+With a physical Watch, the new build connected in about a second and reconnected 13 seconds after one dropout. Reconnection after unlock, after a longer time out of range, and after turning Bluetooth off and on still needs checking.
+
+## Faster walk-away trigger
+
+Latch now acts after 8 seconds of silence when the signal was already below the saved level. Keyboard or mouse input holds off this rule and the weak-signal rule. The 30-second silence rule still runs regardless. Samples and actions now log the seconds since the last input.
+
+All 63 Swift tests and 25 Python tests pass. A replay of about 10 hours of recordings used an 8-second faded delay and a level of -84 dBm, without the input check, which the recordings predate:
+
+| Rules | Walk-aways caught early | Extra triggers |
+| --- | --- | --- |
+| Faded signal only | 29 of 29, about 22 seconds sooner | 7 |
+| With the 5-second weak signal delay | 30 of 31 | 46 |
+| With a 15-second weak signal delay | 29 of 31 | 18 |
+
+The last two rows include two later walk-aways that the weak-signal rule caught. Some extra triggers may be short trips out of range rather than false alarms; the recordings cannot tell them apart. The input check and the new trigger still need a check with a physical Watch.

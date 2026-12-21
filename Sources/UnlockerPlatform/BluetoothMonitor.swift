@@ -1,19 +1,6 @@
 import CoreBluetooth
 import Foundation
-
-public struct NearbyDevice: Identifiable, Sendable {
-    public let id: UUID
-    public var name: String
-    public var rssi: Int
-    public var lastSeen: TimeInterval
-}
-
-@MainActor
-public protocol SignalSource: AnyObject {
-    var onSample: ((UUID, Double, TimeInterval) -> Void)? { get set }
-    func select(_ id: UUID?, passive: Bool)
-    func setMonitoring(_ enabled: Bool)
-}
+import UnlockerCore
 
 // Core Bluetooth invokes these delegates on the explicitly selected main queue.
 @MainActor
@@ -30,9 +17,7 @@ public final class BluetoothMonitor: NSObject, SignalSource, @preconcurrency CBC
     private var passive = false
     private var monitoring = false
     private var discovering = false
-    private var connectionStarted: TimeInterval?
-    private var retryAfter: TimeInterval = 0
-    private var rssiRequestedAt: TimeInterval?
+    private var connection = ConnectionPolicy()
 
     public override init() { super.init() }
 
@@ -57,9 +42,7 @@ public final class BluetoothMonitor: NSObject, SignalSource, @preconcurrency CBC
         }
         target = id
         self.passive = passive
-        connectionStarted = nil
-        rssiRequestedAt = nil
-        retryAfter = 0
+        connection.reset()
         if central == nil, id != nil { central = CBCentralManager(delegate: self, queue: .main) }
         updateScan()
         tick()
@@ -71,8 +54,7 @@ public final class BluetoothMonitor: NSObject, SignalSource, @preconcurrency CBC
         if !enabled, let target, let peripheral = peripherals[target], peripheral.state != .disconnected {
             central?.cancelPeripheralConnection(peripheral)
         }
-        connectionStarted = nil
-        rssiRequestedAt = nil
+        connection.reset()
         updateScan()
     }
 
@@ -87,30 +69,20 @@ public final class BluetoothMonitor: NSObject, SignalSource, @preconcurrency CBC
             }
         }
         guard let peripheral = peripherals[target] else { return }
-        switch peripheral.state {
-        case .connected:
-            if rssiRequestedAt == nil {
-                rssiRequestedAt = now
-                peripheral.readRSSI()
-            } else if now - (rssiRequestedAt ?? now) >= 5 {
-                onEvent?("rssiTimeout", target.uuidString)
-                central.cancelPeripheralConnection(peripheral)
-                rssiRequestedAt = nil
-                retryAfter = now + 3
-            }
-        case .disconnected:
-            guard now >= retryAfter else { return }
+        guard let link = peripheral.link, let command = connection.next(link: link, at: now) else { return }
+        switch command {
+        case .connect:
             peripheral.delegate = self
-            connectionStarted = now
             central.connect(peripheral)
             onEvent?("connecting", target.uuidString)
-        case .connecting:
-            if let connectionStarted, now - connectionStarted >= 10 {
-                central.cancelPeripheralConnection(peripheral)
-                self.connectionStarted = nil
-                retryAfter = now + 3
-            }
-        default: break
+        case .readSignal:
+            peripheral.readRSSI()
+        case .restartConnection:
+            onEvent?("connectionRestarted", target.uuidString)
+            central.cancelPeripheralConnection(peripheral)
+        case .dropSilentConnection:
+            onEvent?("rssiTimeout", target.uuidString)
+            central.cancelPeripheralConnection(peripheral)
         }
     }
 
@@ -126,10 +98,7 @@ public final class BluetoothMonitor: NSObject, SignalSource, @preconcurrency CBC
         }
         onStatus?(message)
         onEvent?("bluetoothState", message)
-        if central.state != .poweredOn {
-            connectionStarted = nil
-            rssiRequestedAt = nil
-        }
+        if central.state != .poweredOn { connection.reset() }
         updateScan()
     }
 
@@ -152,9 +121,9 @@ public final class BluetoothMonitor: NSObject, SignalSource, @preconcurrency CBC
             central.cancelPeripheralConnection(peripheral)
             return
         }
-        connectionStarted = nil
         onEvent?("connected", peripheral.identifier.uuidString)
-        rssiRequestedAt = nil
+        connection.reset()
+        updateScan()
         tick()
     }
 
@@ -169,14 +138,13 @@ public final class BluetoothMonitor: NSObject, SignalSource, @preconcurrency CBC
     private func connectionEnded(_ peripheral: CBPeripheral, error: Error?) {
         onEvent?("disconnected", "\(peripheral.identifier): \(error?.localizedDescription ?? "closed")")
         guard peripheral.identifier == target else { return }
-        connectionStarted = nil
-        rssiRequestedAt = nil
-        retryAfter = ProcessInfo.processInfo.systemUptime + 3
+        connection.connectionEnded(at: ProcessInfo.processInfo.systemUptime)
+        updateScan()
     }
 
     public func peripheral(_ peripheral: CBPeripheral, didReadRSSI RSSI: NSNumber, error: Error?) {
         guard peripheral.identifier == target, monitoring, !passive else { return }
-        rssiRequestedAt = nil
+        connection.signalRead()
         if let error {
             onEvent?("rssiError", error.localizedDescription)
             return
@@ -190,10 +158,24 @@ public final class BluetoothMonitor: NSObject, SignalSource, @preconcurrency CBC
 
     private func updateScan() {
         guard central?.state == .poweredOn else { return }
-        if discovering || (monitoring && target != nil) {
+        let link = target.flatMap { peripherals[$0]?.link } ?? .disconnected
+        if ConnectionPolicy.needsScan(discovering: discovering, monitoring: monitoring && target != nil,
+                                      passive: passive, link: link) {
             if !central.isScanning {
                 central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
             }
         } else { central.stopScan() }
+    }
+}
+
+private extension CBPeripheral {
+    var link: ConnectionPolicy.Link? {
+        switch state {
+        case .disconnected: .disconnected
+        case .connecting: .connecting
+        case .connected: .connected
+        case .disconnecting: nil
+        @unknown default: nil
+        }
     }
 }

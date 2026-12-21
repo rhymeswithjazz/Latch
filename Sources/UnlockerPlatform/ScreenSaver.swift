@@ -1,7 +1,8 @@
 import AppKit
+import UnlockerCore
 
 @MainActor
-public struct ScreenSaver {
+public struct ScreenSaver: DepartureActing {
     private let applicationURL = URL(filePath: "/System/Library/CoreServices/ScreenSaverEngine.app")
 
     public init() {}
@@ -10,7 +11,7 @@ public struct ScreenSaver {
         FileManager.default.fileExists(atPath: applicationURL.path)
     }
 
-    public func start() async throws {
+    public func perform() async throws {
         let configuration = NSWorkspace.OpenConfiguration()
         _ = try await NSWorkspace.shared.openApplication(at: applicationURL, configuration: configuration)
     }

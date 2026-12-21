@@ -17,6 +17,13 @@ public enum CalibrationPhase: Equatable, Sendable {
     case idle, desk, ready, walking
     case review(CalibrationResult)
     case failed(String)
+
+    public var isInProgress: Bool {
+        switch self {
+        case .desk, .ready, .walking: true
+        case .idle, .review, .failed: false
+        }
+    }
 }
 
 public struct CalibrationSession: Sendable {
@@ -61,6 +68,8 @@ public struct CalibrationSession: Sendable {
                 return
             }
             phase = .ready
+        } else if phase == .ready && now - startedAt >= 130 {
+            phase = .failed("The walk test was not started in time. Record your desk signal again when you are ready.")
         } else if phase == .walking && now - startedAt >= 120 {
             phase = .failed("The walk test timed out. Return to your desk and start again. Aim for a trip under two minutes.")
         }

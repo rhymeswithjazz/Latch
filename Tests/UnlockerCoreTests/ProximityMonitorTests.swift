@@ -61,8 +61,42 @@ private func ready(diagnostic: Bool = true, action: DepartureAction = .lockScree
     #expect(monitor.tick(at: 10).isEmpty)
     monitor.receive(rssi: -90, at: 11)
     #expect(monitor.tick(at: 11).isEmpty)
-    #expect(monitor.tick(at: 40).isEmpty)
-    #expect(monitor.tick(at: 41) == [.proposeLock(.missingSignal)])
+    #expect(monitor.tick(at: 18).isEmpty)
+    #expect(monitor.tick(at: 19) == [.proposeLock(.fadedSignal)])
+}
+
+@Test func strongSignalThatStopsWaitsForTheFullDelay() {
+    var monitor = ready()
+    monitor.receive(rssi: -50, at: 0)
+    #expect(monitor.tick(at: 29).isEmpty)
+    #expect(monitor.tick(at: 30) == [.proposeLock(.missingSignal)])
+}
+
+@Test func inputHoldsOffAFadedSignalUntilItStops() {
+    var monitor = ready()
+    monitor.receive(rssi: -50, at: 0)
+    monitor.receive(rssi: -90, at: 5)
+    #expect(monitor.tick(at: 15, secondsSinceInput: 0).isEmpty)
+    #expect(monitor.tick(at: 22, secondsSinceInput: 7).isEmpty)
+    #expect(monitor.tick(at: 23, secondsSinceInput: 8) == [.proposeLock(.fadedSignal)])
+}
+
+@Test func inputHoldsOffAWeakSignalUntilItStops() {
+    var monitor = ready()
+    monitor.receive(rssi: -50, at: 0)
+    for time in 5 ... 20 {
+        monitor.receive(rssi: -90, at: Double(time))
+        #expect(monitor.tick(at: Double(time), secondsSinceInput: 0).isEmpty)
+    }
+    #expect(monitor.tick(at: 21, secondsSinceInput: 5) == [.proposeLock(.weakSignal)])
+}
+
+@Test func inputNeverHoldsOffAMissingWatch() {
+    var monitor = ready()
+    monitor.receive(rssi: -50, at: 0)
+    monitor.receive(rssi: -90, at: 5)
+    #expect(monitor.tick(at: 34, secondsSinceInput: 0).isEmpty)
+    #expect(monitor.tick(at: 35, secondsSinceInput: 0) == [.proposeLock(.missingSignal)])
 }
 
 @Test func recoveryCancelsDeparture() {
@@ -113,15 +147,17 @@ func sessionChangesDiscardStaleReadings(state: SessionState) {
     guard case .fault = monitor.state else { Issue.record("Expected unavailable lock fault"); return }
 }
 
-@Test func failedLockRemainsVisibleAndCanBeRetriedManually() {
+@Test func failedLockRemainsVisibleUntilWatchReturnsOrManualRetry() {
     var monitor = ready(diagnostic: false)
     monitor.receive(rssi: -50, at: 0)
     #expect(monitor.tick(at: 30) == [.requestLock(.missingSignal)])
     #expect(monitor.tick(at: 33) == [.lockFailed])
-    monitor.receive(rssi: -50, at: 34)
+    monitor.receive(rssi: -90, at: 34)
     guard case .fault = monitor.state else { Issue.record("Expected lock failure"); return }
     #expect(monitor.tick(at: 100).isEmpty)
-    #expect(monitor.manualLock(at: 101) == [.requestLock(.manual)])
+    monitor.receive(rssi: -50, at: 101)
+    #expect(monitor.state == .armed)
+    #expect(monitor.manualLock(at: 102) == [.requestLock(.manual)])
     #expect(monitor.updateSession(.locked) == [.lockConfirmed])
 }
 
@@ -256,7 +292,7 @@ func sessionChangesDiscardStaleReadings(state: SessionState) {
     #expect(monitor.state == .fault("Screen saver start was not confirmed. Retry Start Screen Saver Now."))
     #expect(monitor.manualLock(at: 42) == [.requestLock(.manual)])
     #expect(monitor.lockInvocationFailed() == [.lockFailed])
-    #expect(monitor.state == .fault("The screen saver could not start. Monitoring is stopped."))
+    #expect(monitor.state == .fault("The screen saver could not start. Monitoring resumes when your Watch is nearby."))
     #expect(monitor.manualLock(at: 43) == [.requestLock(.manual)])
     #expect(monitor.updateSession(.screenSaver) == [.lockConfirmed])
     #expect(monitor.lockInvocationFailed().isEmpty)
