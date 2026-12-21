@@ -10,7 +10,7 @@ The tagline describes the intended finished product. Current builds remain diagn
 
 - `Resources/Latch.png`: generated master artwork, with transparency.
 - `Resources/Latch.icns`: macOS icon containing standard and Retina sizes.
-- The menu bar mark is a separate native vector drawing. It uses a solid latch during observation and an outline while paused.
+- The menu bar mark is a separate native vector drawing. It follows the app icon: the bolt sits in the catch while Latch is watching and pulls back while paused.
 
 Run `python3 scripts/package_icon.py` on macOS to rebuild the icon bundle. The script uses `tiff2icns` to encode the small standard icons with their alpha masks and embeds PNGs for the large standard and Retina sizes.
 

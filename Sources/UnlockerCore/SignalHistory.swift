@@ -8,14 +8,7 @@ public struct SignalHistory: Equatable, Sendable {
         public let segment: Int
     }
 
-    public struct Preview: Identifiable, Equatable, Sendable {
-        public let id = UUID()
-        public let date: Date
-        public let reason: LockReason
-    }
-
     public private(set) var points: [Point] = []
-    public private(set) var previews: [Preview] = []
     private var segment = 0
     private var lastSampleTime: TimeInterval?
 
@@ -29,17 +22,10 @@ public struct SignalHistory: Equatable, Sendable {
         points = points.suffix(600)
     }
 
-    mutating func addPreview(_ reason: LockReason, date: Date) {
-        previews.insert(.init(date: date, reason: reason), at: 0)
-        previews = Array(previews.prefix(20))
-    }
-
     mutating func startSegment() { segment += 1 }
-    mutating func clearPreviews() { previews = [] }
 
     mutating func clear() {
         points = []
-        previews = []
         lastSampleTime = nil
         startSegment()
     }

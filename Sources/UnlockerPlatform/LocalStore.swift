@@ -10,6 +10,7 @@ public final class LocalStore: MonitorStore {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Unlocker", isDirectory: true)
     }
+    private var recentActionsURL: URL { directory.appendingPathComponent("recent-actions.json") }
     private let maximumTraceBytes: UInt64
 
     public init(directory: URL? = nil, maximumTraceBytes: UInt64 = 5_000_000) throws {
@@ -26,8 +27,21 @@ public final class LocalStore: MonitorStore {
 
     public func save(_ configuration: SavedConfiguration) throws {
         guard configuration.version == 1, configuration.settings.isValid else { throw ConfigurationError.unsupported }
-        try JSONEncoder().encode(configuration).write(to: configurationURL, options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: configurationURL.path)
+        try write(configuration, to: configurationURL)
+    }
+
+    public func loadRecentActions() throws -> [RecentAction] {
+        guard FileManager.default.fileExists(atPath: recentActionsURL.path) else { return [] }
+        return try JSONDecoder().decode([RecentAction].self, from: Data(contentsOf: recentActionsURL))
+    }
+
+    public func saveRecentActions(_ actions: [RecentAction]) throws {
+        try write(actions, to: recentActionsURL)
+    }
+
+    private func write(_ value: some Encodable, to url: URL) throws {
+        try JSONEncoder().encode(value).write(to: url, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 
     public func record(_ event: String, fields: [String: String]) throws {

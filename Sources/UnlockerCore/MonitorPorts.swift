@@ -18,7 +18,7 @@ public struct NearbyDevice: Identifiable, Equatable, Sendable {
 public protocol SignalSource: AnyObject {
     var onSample: ((UUID, Double, TimeInterval) -> Void)? { get set }
     var onDevices: (([NearbyDevice]) -> Void)? { get set }
-    var onStatus: ((String) -> Void)? { get set }
+    var onProblem: ((String?) -> Void)? { get set }
     var onEvent: ((String, String) -> Void)? { get set }
     func startDiscovery()
     func stopDiscovery()
@@ -44,6 +44,8 @@ public protocol DepartureActing {
 public protocol MonitorStore: AnyObject {
     func load() throws -> SavedConfiguration
     func save(_ configuration: SavedConfiguration) throws
+    func loadRecentActions() throws -> [RecentAction]
+    func saveRecentActions(_ actions: [RecentAction]) throws
     func record(_ event: String, fields: [String: String]) throws
 }
 

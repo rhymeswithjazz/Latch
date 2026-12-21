@@ -59,19 +59,19 @@ public struct CalibrationSession: Sendable {
         if phase == .desk && now - startedAt >= 10 {
             guard desk.count >= 6, let first = desk.first, let last = desk.last,
                   last.time - first.time >= 6, noGaps(desk) else {
-                phase = .failed("Not enough steady Watch readings. Keep your Watch nearby and try again. If you use passive scanning, try active mode.")
+                phase = .failed("Latch didn’t get enough steady readings. Keep your Watch nearby. If passive scanning is on, turn it off.")
                 return
             }
             let values = desk.map(\.rssi).sorted()
             guard percentile(values, 0.8) - percentile(values, 0.2) <= 15 else {
-                phase = .failed("Your desk signal varied too much. Sit normally with your Watch on and record it again.")
+                phase = .failed("The signal at your desk varied too much. Sit as usual with your Watch on.")
                 return
             }
             phase = .ready
         } else if phase == .ready && now - startedAt >= 130 {
-            phase = .failed("The walk test was not started in time. Record your desk signal again when you are ready.")
+            phase = .failed("The walk didn’t start in time.")
         } else if phase == .walking && now - startedAt >= 120 {
-            phase = .failed("The walk test timed out. Return to your desk and start again. Aim for a trip under two minutes.")
+            phase = .failed("The walk took too long. Aim for under two minutes.")
         }
     }
 
@@ -90,16 +90,16 @@ public struct CalibrationSession: Sendable {
             candidates.append(percentile(values, 0.8))
         }
         guard let far = candidates.min() else {
-            phase = .failed("We did not capture a steady away signal. Try again and stay at your chosen spot for 15 seconds. Missing signal alone cannot suggest a threshold.")
+            phase = .failed("Latch didn’t get a steady signal while you were away. Stay at your spot for 15 seconds. If the signal drops out there, pick a closer spot.")
             return
         }
         guard near - far >= 8 else {
-            phase = .failed("Your desk and away signals overlap too much. Try a spot farther away. We kept your existing settings.")
+            phase = .failed("The signals at your desk and your spot are too alike. Try a spot farther away.")
             return
         }
         let threshold = ((near + far) / 2).rounded(.down)
         guard (-100 ... -20).contains(threshold) else {
-            phase = .failed("The signal is outside the useful calibration range. Try a closer departure point.")
+            phase = .failed("The signal at that spot is too weak to use. Try a closer spot.")
             return
         }
         phase = .review(.init(deskRSSI: near, awayRSSI: far, threshold: threshold))

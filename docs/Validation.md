@@ -108,3 +108,9 @@ All 63 Swift tests and 25 Python tests pass. A replay of about 10 hours of recor
 | With a 15-second weak signal delay | 29 of 31 | 18 |
 
 The last two rows include two later walk-aways that the weak-signal rule caught. Some extra triggers may be short trips out of range rather than false alarms; the recordings cannot tell them apart. The input check and the new trigger still need a check with a physical Watch.
+
+## Settings and menu redesign
+
+Split Settings into General, Watch, and Advanced tabs. A signal strip replaces the dBm readings outside Advanced, and dragging its line sets the walk-away point. The walk test and Watch picker open as sheets. The menu shows what Latch is doing and offers all three walk-away choices. The last three actions are saved and shown under Recent. Changing a delay no longer drops the Watch connection.
+
+All 65 Swift tests and 25 Python tests pass. Every tab, state, and sheet was rendered in light and dark mode with a simulated Watch. A simulated drag in the Watch tab saved the new point only on release. The update controls, the open menu, VoiceOver, and the walk test with a physical Watch still need a manual check.

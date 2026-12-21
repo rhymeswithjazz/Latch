@@ -1,60 +1,62 @@
 import UnlockerCore
 
 extension DepartureAction {
-    var verb: String {
-        switch self {
-        case .lockScreen: "lock"
-        case .startScreenSaver: "start the screen saver"
-        }
-    }
-    var automaticModeTitle: String {
-        switch self {
-        case .lockScreen: "Automatic locking"
-        case .startScreenSaver: "Automatic screen saver"
-        }
-    }
     var title: String {
         switch self {
         case .lockScreen: "Lock Screen"
         case .startScreenSaver: "Start Screen Saver"
         }
     }
+
     var manualTitle: String {
         switch self {
         case .lockScreen: "Lock Now"
         case .startScreenSaver: "Start Screen Saver Now"
         }
     }
-    var verifyingTitle: String {
+
+    var walkAwayPromise: String {
         switch self {
-        case .lockScreen: "Waiting for lock confirmation"
-        case .startScreenSaver: "Waiting for screen saver confirmation"
-        }
-    }
-    var confirmedTitle: String {
-        switch self {
-        case .lockScreen: "Mac lock confirmed"
-        case .startScreenSaver: "Screen saver started"
-        }
-    }
-    var failedTitle: String {
-        switch self {
-        case .lockScreen: "Lock failed"
-        case .startScreenSaver: "Screen saver failed to start"
-        }
-    }
-    var symbolName: String {
-        switch self {
-        case .lockScreen: "lock.fill"
-        case .startScreenSaver: "sparkles.rectangle.stack"
+        case .lockScreen: "Your Mac locks when you walk away."
+        case .startScreenSaver: "The screen saver starts when you walk away."
         }
     }
 
-    func previewTitle(_ reason: LockReason) -> String {
-        switch reason {
-        case .weakSignal: "Would \(verb): Watch stayed beyond the signal threshold"
-        case .fadedSignal: "Would \(verb): Watch signal faded, then stopped"
-        case .missingSignal, .manual: "Would \(verb): Watch signal was lost"
+    var verifyingTitle: String {
+        switch self {
+        case .lockScreen: "Locking your Mac"
+        case .startScreenSaver: "Starting the screen saver"
+        }
+    }
+
+    var unavailableTitle: String {
+        switch self {
+        case .lockScreen: "Latch can’t lock your Mac"
+        case .startScreenSaver: "Latch can’t start the screen saver"
+        }
+    }
+
+    func title(for result: RecentAction.Result) -> String {
+        switch (self, result) {
+        case (.lockScreen, .confirmed): "Mac locked"
+        case (.lockScreen, .failed): "Mac didn’t lock"
+        case (.lockScreen, .requested): "Asked macOS to lock"
+        case (.lockScreen, .previewed): "Would have locked"
+        case (.startScreenSaver, .confirmed): "Screen saver started"
+        case (.startScreenSaver, .failed): "Screen saver didn’t start"
+        case (.startScreenSaver, .requested): "Asked for the screen saver"
+        case (.startScreenSaver, .previewed): "Would have started the screen saver"
+        }
+    }
+}
+
+extension LockReason {
+    var explanation: String {
+        switch self {
+        case .weakSignal: "Your Watch signal stayed weak"
+        case .fadedSignal: "Your Watch signal faded, then stopped"
+        case .missingSignal: "Your Watch signal stopped"
+        case .manual: "You ran it yourself"
         }
     }
 }
