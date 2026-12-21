@@ -62,5 +62,9 @@ def build_app(destination, *, version=None, build=None, universal=False, updates
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--universal", action="store_true")
+    parser.add_argument("--sign", action="store_true", help="Sign with the Developer ID certificate, as releases are")
     arguments = parser.parse_args()
-    build_app(ROOT / "build/Latch.app", universal=arguments.universal)
+    app = build_app(ROOT / "build/Latch.app", universal=arguments.universal)
+    if arguments.sign:
+        from personal_release import sign_app, signing_identity
+        sign_app(app, signing_identity())

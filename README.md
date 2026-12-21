@@ -16,6 +16,8 @@ Requires macOS 26+, Xcode with Swift 6.2+, and Python 3.11+. Sparkle 2.9.5 is pi
 open build/Latch.app
 ```
 
+If you also have Latch installed, add `--sign` to use your Developer ID certificate, as releases do. macOS records an unsigned build's menu bar icon by its file path, and the installed copy's icon can then stay hidden.
+
 Settings opens at launch only until you select a Watch, or when Latch has a problem to report. Otherwise, open it from the latch icon in the menu bar. Click Scan, grant Bluetooth access, and select your Watch by comparing its signal as you move it. Device names are hints, not proof of ownership. Use the same Apple Account on the Mac and Watch; stable identity remains a hardware acceptance requirement.
 
 ### Guided calibration
