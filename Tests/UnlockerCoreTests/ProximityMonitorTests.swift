@@ -113,15 +113,17 @@ func sessionChangesDiscardStaleReadings(state: SessionState) {
     guard case .fault = monitor.state else { Issue.record("Expected unavailable lock fault"); return }
 }
 
-@Test func failedLockRemainsVisibleAndCanBeRetriedManually() {
+@Test func failedLockRemainsVisibleUntilWatchReturnsOrManualRetry() {
     var monitor = ready(diagnostic: false)
     monitor.receive(rssi: -50, at: 0)
     #expect(monitor.tick(at: 30) == [.requestLock(.missingSignal)])
     #expect(monitor.tick(at: 33) == [.lockFailed])
-    monitor.receive(rssi: -50, at: 34)
+    monitor.receive(rssi: -90, at: 34)
     guard case .fault = monitor.state else { Issue.record("Expected lock failure"); return }
     #expect(monitor.tick(at: 100).isEmpty)
-    #expect(monitor.manualLock(at: 101) == [.requestLock(.manual)])
+    monitor.receive(rssi: -50, at: 101)
+    #expect(monitor.state == .armed)
+    #expect(monitor.manualLock(at: 102) == [.requestLock(.manual)])
     #expect(monitor.updateSession(.locked) == [.lockConfirmed])
 }
 
@@ -256,7 +258,7 @@ func sessionChangesDiscardStaleReadings(state: SessionState) {
     #expect(monitor.state == .fault("Screen saver start was not confirmed. Retry Start Screen Saver Now."))
     #expect(monitor.manualLock(at: 42) == [.requestLock(.manual)])
     #expect(monitor.lockInvocationFailed() == [.lockFailed])
-    #expect(monitor.state == .fault("The screen saver could not start. Monitoring is stopped."))
+    #expect(monitor.state == .fault("The screen saver could not start. Monitoring resumes when your Watch is nearby."))
     #expect(monitor.manualLock(at: 43) == [.requestLock(.manual)])
     #expect(monitor.updateSession(.screenSaver) == [.lockConfirmed])
     #expect(monitor.lockInvocationFailed().isEmpty)

@@ -1,9 +1,5 @@
 import Foundation
 
-public enum DepartureAction: String, Codable, CaseIterable, Sendable {
-    case lockScreen, startScreenSaver
-}
-
 public struct SavedConfiguration: Codable, Equatable, Sendable {
     public var automaticLocking = false
     public var departureAction: DepartureAction = .lockScreen

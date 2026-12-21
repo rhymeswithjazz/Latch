@@ -12,7 +12,7 @@ let package = Package(
         .target(name: "UnlockerPlatform", dependencies: ["UnlockerCore"]),
         .executableTarget(name: "Unlocker", dependencies: ["UnlockerCore", "UnlockerPlatform", .product(name: "Sparkle", package: "Sparkle")],
                           linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]),
-        .testTarget(name: "UnlockerCoreTests", dependencies: ["UnlockerCore"]),
+        .testTarget(name: "UnlockerCoreTests", dependencies: ["UnlockerCore"], resources: [.copy("Fixtures")]),
         .testTarget(name: "UnlockerPlatformTests", dependencies: ["UnlockerPlatform", "UnlockerCore"])
     ]
 )

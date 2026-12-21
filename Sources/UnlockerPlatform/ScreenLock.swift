@@ -3,14 +3,10 @@ import CoreGraphics
 import Darwin
 import UnlockerCore
 
-@MainActor
-public protocol ScreenLocking {
-    var isAvailable: Bool { get }
-    func lock() -> Bool
-}
+public enum ScreenLockError: Error { case unavailable }
 
 @MainActor
-public final class ScreenLock: ScreenLocking {
+public final class ScreenLock: DepartureActing {
     private typealias LockFunction = @convention(c) () -> Void
     private let handle: UnsafeMutableRawPointer?
     private let function: LockFunction?
@@ -23,16 +19,10 @@ public final class ScreenLock: ScreenLocking {
         } else { function = nil }
     }
 
-    public func lock() -> Bool {
-        guard let function else { return false }
+    public func perform() async throws {
+        guard let function else { throw ScreenLockError.unavailable }
         function()
-        return true
     }
-}
-
-@MainActor
-public protocol SessionReading {
-    func current() -> SessionState
 }
 
 @MainActor
