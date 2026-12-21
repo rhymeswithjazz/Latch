@@ -31,6 +31,14 @@ Settings opens at launch only until you select a Watch, or when Latch has a prob
 
 Unstable, missing, or overlapping readings produce a retry explanation without applying a recommendation. Pausing, changing the Watch or settings, locking, or sleeping interrupts calibration. Adjust the threshold under **Walk-away signal level** and click **Save signal level**. The saved level persists between launches without changing your delays. Delays, passive mode, and the manual action button are under **Advanced settings**. Your walk-away action is paused while you record your desk signal and walk, then resumes by itself. If you do not start the walk within two minutes, the test ends.
 
+Latch acts when any of these happens after it arms:
+
+- The signal stays below your level for the weak signal delay, 5 seconds by default.
+- The signal was already below your level when it stopped, and has been silent for 8 seconds.
+- The signal has been silent for the missing signal delay, 30 seconds by default.
+
+Typing or using the mouse holds off the first two until you have stopped for as long as the delay. The third always runs, so someone else using your Mac cannot keep it unlocked once your Watch is out of range. Latch asks macOS how long ago the last input was. It never sees what you type, and needs no extra permission.
+
 Passive mode listens for advertisements instead of maintaining a connection. Use it to compare radio reliability or investigate interference with headphones, keyboards, mice, or Personal Hotspot. Missing signals after monitoring is armed trigger the selected action, or a preview when set to Do Nothing, even if Bluetooth turns off. Pause suspends observation; resume, unlock, and wake require a fresh nearby reading.
 
 Use **Lock Now** or **Start Screen Saver Now** in the menu bar or advanced settings to run the selected action immediately. The last event and logs show whether it was confirmed. If an action fails, the menu bar icon becomes a warning triangle until one succeeds or the Mac locks. Monitoring resumes when your Watch is nearby again. No password is stored and Latch never unlocks the Mac. Launch at login is optional; put the signed app in a stable location first.
@@ -40,7 +48,7 @@ Use **Lock Now** or **Start Screen Saver Now** in the menu bar or advanced setti
 Reveal Diagnostic Logs opens `~/Library/Application Support/Unlocker/`. It contains:
 
 - `configuration.json`: selected Core Bluetooth UUID, device name, calibration, and walk-away action.
-- `diagnostics.jsonl`: timestamped selected-device samples, sample gaps, session changes, Bluetooth errors, action previews, and action results. Action entries include the selected action; existing lock event names remain for log compatibility.
+- `diagnostics.jsonl`: timestamped selected-device samples, sample gaps, seconds since the last keyboard or mouse input, session changes, Bluetooth errors, action previews, and action results. Action entries include the selected action; existing lock event names remain for log compatibility.
 - `diagnostics.previous.jsonl`: previous log after rotation at approximately 5 MB.
 
 Logs stay local and have owner-only file permissions. They contain device identifiers and names; review them before sharing. Invalid settings are kept untouched and the app refuses to overwrite them. Move the invalid configuration file aside and relaunch to reset setup.

@@ -30,6 +30,7 @@ public protocol SignalSource: AnyObject {
 @MainActor
 public protocol SessionReading: AnyObject {
     var onChange: ((SessionState) -> Void)? { get set }
+    var secondsSinceInput: TimeInterval { get }
     func current() -> SessionState
 }
 

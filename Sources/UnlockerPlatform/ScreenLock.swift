@@ -72,6 +72,12 @@ public final class SessionMonitor: SessionReading {
         }
     }
 
+    public var secondsSinceInput: TimeInterval {
+        // kCGAnyInputEventType, which Swift does not import.
+        guard let anyInput = CGEventType(rawValue: ~0) else { return .infinity }
+        return CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: anyInput)
+    }
+
     public func current() -> SessionState {
         if sleeping { return .asleep }
         if inactive { return .inactive }

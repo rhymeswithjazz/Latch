@@ -25,7 +25,8 @@ Use the signed prototype, record the Mac model, macOS build, Watch model, watchO
 2. Confirm a proposal follows sustained filtered weakness within the configured delay plus two polling intervals. Do not measure timing from an assumed distance crossing.
 3. Stay at the desk for at least one normal work session. Move your wrist normally. Require zero unexplained lock proposals before enabling automatic locking.
 4. Test a brief RSSI drop, departure beyond radio range, Watch power-off, and Mac Bluetooth off. Brief drops must recover; missing samples must produce a proposal after the configured 30-second default timeout, within two polling intervals.
-5. Return nearby after a proposed lock and confirm the next departure produces a new event.
+5. Walk out of range without stopping and confirm a `fadedSignal` event about eight seconds after the last sample. Repeat while someone else uses the keyboard, and confirm only the 30-second timeout fires.
+6. Return nearby after a proposed lock and confirm the next departure produces a new event.
 
 ## Release gate
 

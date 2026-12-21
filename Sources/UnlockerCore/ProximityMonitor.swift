@@ -1,6 +1,8 @@
 import Foundation
 
 public struct MonitorSettings: Codable, Equatable, Sendable {
+    public static let fadedSignalDelay: TimeInterval = 8
+
     public var threshold: Double
     public var weakSignalDelay: TimeInterval
     public var missingSignalDelay: TimeInterval
@@ -26,7 +28,7 @@ public enum SessionState: String, Sendable {
 }
 
 public enum LockReason: String, Codable, Sendable {
-    case weakSignal, missingSignal, manual
+    case weakSignal, fadedSignal, missingSignal, manual
 }
 
 public enum MonitorState: Equatable, Sendable {
@@ -116,7 +118,7 @@ public struct ProximityMonitor: Sendable {
         samples.append((now, rssi))
         if samples.count > 20 { samples.removeFirst(samples.count - 20) }
         smoothedRSSI = samples.map(\.rssi).reduce(0, +) / Double(samples.count)
-        if let signal = smoothedRSSI, signal >= settings.threshold {
+        if !signalIsWeak {
             armed = true
             weakSince = nil
             proposal = nil
@@ -127,7 +129,7 @@ public struct ProximityMonitor: Sendable {
         refreshState()
     }
 
-    public mutating func tick(at now: TimeInterval) -> [MonitorEffect] {
+    public mutating func tick(at now: TimeInterval, secondsSinceInput: TimeInterval = .infinity) -> [MonitorEffect] {
         if let requested = pendingLockAt, now - requested >= departureAction.confirmationDelay {
             fail(departureAction.unconfirmedMessage)
             unconfirmed = true
@@ -135,16 +137,18 @@ public struct ProximityMonitor: Sendable {
         }
         guard canMonitor, armed, failure == nil, pendingLockAt == nil,
               proposal == nil, let last = lastSampleTime else { return [] }
-        if now - last >= settings.missingSignalDelay {
+        let silence = now - last
+        // Input never holds this one off: someone else using the Mac must not keep it unlocked.
+        if silence >= settings.missingSignalDelay {
             return trigger(.missingSignal, at: now)
         }
-        // Silence is not sustained weak signal; use the longer loss timeout.
-        if now - last > 3 {
+        if silence > 3 {
             weakSince = nil
             refreshState()
-            return []
+            let delay = MonitorSettings.fadedSignalDelay
+            return signalIsWeak && min(silence, secondsSinceInput) >= delay ? trigger(.fadedSignal, at: now) : []
         }
-        if let weakSince, now - weakSince >= settings.weakSignalDelay {
+        if let weakSince, min(now - weakSince, secondsSinceInput) >= settings.weakSignalDelay {
             return trigger(.weakSignal, at: now)
         }
         return []
@@ -174,6 +178,10 @@ public struct ProximityMonitor: Sendable {
     private mutating func clearFailure() {
         failure = nil
         unconfirmed = false
+    }
+
+    private var signalIsWeak: Bool {
+        smoothedRSSI.map { $0 < settings.threshold } ?? false
     }
 
     private var canMonitor: Bool {

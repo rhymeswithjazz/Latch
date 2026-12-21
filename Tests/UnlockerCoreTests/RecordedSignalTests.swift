@@ -12,9 +12,10 @@ private struct RecordedSignals: Decodable {
     }
 }
 
-private func triggers(in readings: [[Double]], thenSilentFor silence: Int) -> [(reason: LockReason, time: Double)] {
+private func triggers(in readings: [[Double]], thenSilentFor silence: Int, settings: MonitorSettings = .init(threshold: -100),
+                      secondsSinceInput: TimeInterval = .infinity) -> [(reason: LockReason, time: Double)] {
     var monitor = ProximityMonitor()
-    monitor.configure(settings: .init(threshold: -100), selected: true, lockAvailable: true)
+    monitor.configure(settings: settings, selected: true, lockAvailable: true)
     _ = monitor.updateSession(.unlocked)
     let end = readings.last?[0] ?? 0
     var pending = readings[...]
@@ -25,7 +26,7 @@ private func triggers(in readings: [[Double]], thenSilentFor silence: Int) -> [(
             monitor.receive(rssi: next[1], at: next[0])
             pending.removeFirst()
         }
-        for case .proposeLock(let reason) in monitor.tick(at: now) { found.append((reason, now)) }
+        for case .proposeLock(let reason) in monitor.tick(at: now, secondsSinceInput: secondsSinceInput) { found.append((reason, now)) }
     }
     return found
 }
@@ -38,6 +39,26 @@ private func triggers(in readings: [[Double]], thenSilentFor silence: Int) -> [(
         let last = try #require(readings.last)[0]
         #expect(found.map(\.reason) == [.missingSignal])
         #expect(found.allSatisfy { (30 ... 31).contains($0.time - last) })
+    }
+}
+
+// The long weak-signal delay leaves only the faded-signal rule to catch these.
+private let fadedSignalOnly = MonitorSettings(threshold: -84, weakSignalDelay: 60)
+
+@Test func everyRecordedWalkAwayFadesAndTriggersWithinNineSilentSeconds() throws {
+    for readings in try RecordedSignals.load().walkAways {
+        let first = try #require(triggers(in: readings, thenSilentFor: 60, settings: fadedSignalOnly).first)
+        let last = try #require(readings.last)[0]
+        #expect(first.reason == .fadedSignal)
+        #expect(first.time - last <= 9)
+    }
+}
+
+@Test func typingHoldsOffRecordedDropoutsThatRecovered() throws {
+    let dropouts = try RecordedSignals.load().recoveredDropouts
+    #expect(dropouts.contains { !triggers(in: $0, thenSilentFor: 0, settings: fadedSignalOnly).isEmpty })
+    for readings in dropouts {
+        #expect(triggers(in: readings, thenSilentFor: 0, settings: fadedSignalOnly, secondsSinceInput: 0).isEmpty)
     }
 }
 

@@ -260,6 +260,8 @@ private struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 10) {
                     Stepper("Weak signal delay: \(Int(model.weakDelay)) seconds", value: $model.weakDelay, in: 1 ... 60)
                     Stepper("Missing signal delay: \(Int(model.missingDelay)) seconds", value: $model.missingDelay, in: 5 ... 300, step: 5)
+                    Text("If the signal was already weak when it stopped, Latch waits only \(Int(MonitorSettings.fadedSignalDelay)) seconds. Typing or using the mouse holds Latch off until the missing signal delay runs out.")
+                        .font(.caption).foregroundStyle(.secondary)
                     Toggle("Passive scanning", isOn: $model.passive)
                     Text("Passive scanning avoids holding a connection, but readings may arrive less often.")
                         .font(.caption).foregroundStyle(.secondary)

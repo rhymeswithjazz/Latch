@@ -22,6 +22,7 @@ private final class FakeSignal: SignalSource {
 private final class FakeSession: SessionReading {
     var onChange: ((SessionState) -> Void)?
     var state = SessionState.unlocked
+    var secondsSinceInput: TimeInterval = .infinity
     func current() -> SessionState { state }
 }
 
@@ -113,6 +114,17 @@ func walkingAwayRunsOnlyTheSelectedActionOnce(action: DepartureAction) async {
     #expect(!rig.signal.monitoring)
     await rig.pass(60)
     #expect(rig.lock.runs + rig.saver.runs == 1)
+}
+
+@Test @MainActor func typingHoldsOffTheActionWhileTheSignalIsWeak() async {
+    let rig = Rig()
+    await rig.pass(5, rssi: -50)
+    rig.session.secondsSinceInput = 0
+    await rig.pass(20, rssi: -90)
+    #expect(rig.lock.runs == 0)
+    rig.session.secondsSinceInput = 60
+    await rig.pass(1, rssi: -90)
+    #expect(rig.lock.runs == 1)
 }
 
 @Test @MainActor func previewModeNeverRunsTheAction() async {

@@ -51,6 +51,10 @@ extension DepartureAction {
     }
 
     func previewTitle(_ reason: LockReason) -> String {
-        reason == .weakSignal ? "Would \(verb): Watch stayed beyond the signal threshold" : "Would \(verb): Watch signal was lost"
+        switch reason {
+        case .weakSignal: "Would \(verb): Watch stayed beyond the signal threshold"
+        case .fadedSignal: "Would \(verb): Watch signal faded, then stopped"
+        case .missingSignal, .manual: "Would \(verb): Watch signal was lost"
+        }
     }
 }

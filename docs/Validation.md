@@ -94,3 +94,17 @@ Replaced the separate walk-away switch with a **Do Nothing** choice in the **Whe
 All 56 Swift tests and 25 Python tests pass, and the universal app builds. The replay tests use 29 recorded walk-aways and 13 recorded dropouts, stored as relative times and signal levels only. In a simulated run, the app used about 0.3% CPU with Settings closed and 1.8% with it open.
 
 With a physical Watch, the new build connected in about a second and reconnected 13 seconds after one dropout. Reconnection after unlock, after a longer time out of range, and after turning Bluetooth off and on still needs checking.
+
+## Faster walk-away trigger
+
+Latch now acts after 8 seconds of silence when the signal was already below the saved level. Keyboard or mouse input holds off this rule and the weak-signal rule. The 30-second silence rule still runs regardless. Samples and actions now log the seconds since the last input.
+
+All 63 Swift tests and 25 Python tests pass. A replay of about 10 hours of recordings used an 8-second faded delay and a level of -84 dBm, without the input check, which the recordings predate:
+
+| Rules | Walk-aways caught early | Extra triggers |
+| --- | --- | --- |
+| Faded signal only | 29 of 29, about 22 seconds sooner | 7 |
+| With the 5-second weak signal delay | 30 of 31 | 46 |
+| With a 15-second weak signal delay | 29 of 31 | 18 |
+
+The last two rows include two later walk-aways that the weak-signal rule caught. Some extra triggers may be short trips out of range rather than false alarms; the recordings cannot tell them apart. The input check and the new trigger still need a check with a physical Watch.

@@ -85,6 +85,7 @@ public final class MonitorEngine {
             && sampleAge.map { $0 <= 3 } == true
     }
 
+    private var secondsSinceInput: String { String(format: "%.0f", sessionReader.secondsSinceInput) }
     private var isVerifying: Bool { state == .verifyingLock }
     private var isRecordingCalibration: Bool { calibrationPhase == .desk || calibrationPhase == .walking }
     private var actionAvailable: Bool { actions[configuration.departureAction]?.isAvailable == true }
@@ -112,7 +113,7 @@ public final class MonitorEngine {
         signal.setMonitoring(session == .unlocked && !paused)
         signal.tick()
         if let discoveryDeadline, now >= discoveryDeadline { stopScanning() }
-        process(monitor.tick(at: now))
+        process(monitor.tick(at: now, secondsSinceInput: sessionReader.secondsSinceInput))
         publish()
         if lastRecordedState != state {
             lastRecordedState = state
@@ -296,7 +297,8 @@ public final class MonitorEngine {
         if let smoothed = monitor.smoothedRSSI { history.add(rssi: smoothed, at: time, date: clock.date()) }
         record("sample", ["deviceID": id.uuidString, "rssi": String(rssi),
                           "smoothedRSSI": monitor.smoothedRSSI.map { String(format: "%.0f dBm", $0) } ?? "No valid signal",
-                          "gap": monitor.lastSampleGap.map { String($0) } ?? "first"])
+                          "gap": monitor.lastSampleGap.map { String($0) } ?? "first",
+                          "secondsSinceInput": secondsSinceInput])
         publish()
     }
 
@@ -321,10 +323,12 @@ public final class MonitorEngine {
             case .proposeLock(let reason):
                 lastOutcome = .previewed(reason)
                 history.addPreview(reason, date: clock.date())
-                record("wouldLock", ["reason": reason.rawValue, "action": action.rawValue])
+                record("wouldLock", ["reason": reason.rawValue, "action": action.rawValue,
+                                     "secondsSinceInput": secondsSinceInput])
             case .requestLock(let reason):
                 lastOutcome = .requested(reason)
-                record("lockRequested", ["reason": reason.rawValue, "action": action.rawValue])
+                record("lockRequested", ["reason": reason.rawValue, "action": action.rawValue,
+                                         "secondsSinceInput": secondsSinceInput])
                 perform(action)
             case .lockConfirmed:
                 lastOutcome = .confirmed

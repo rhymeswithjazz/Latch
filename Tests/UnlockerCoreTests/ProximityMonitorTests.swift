@@ -61,8 +61,42 @@ private func ready(diagnostic: Bool = true, action: DepartureAction = .lockScree
     #expect(monitor.tick(at: 10).isEmpty)
     monitor.receive(rssi: -90, at: 11)
     #expect(monitor.tick(at: 11).isEmpty)
-    #expect(monitor.tick(at: 40).isEmpty)
-    #expect(monitor.tick(at: 41) == [.proposeLock(.missingSignal)])
+    #expect(monitor.tick(at: 18).isEmpty)
+    #expect(monitor.tick(at: 19) == [.proposeLock(.fadedSignal)])
+}
+
+@Test func strongSignalThatStopsWaitsForTheFullDelay() {
+    var monitor = ready()
+    monitor.receive(rssi: -50, at: 0)
+    #expect(monitor.tick(at: 29).isEmpty)
+    #expect(monitor.tick(at: 30) == [.proposeLock(.missingSignal)])
+}
+
+@Test func inputHoldsOffAFadedSignalUntilItStops() {
+    var monitor = ready()
+    monitor.receive(rssi: -50, at: 0)
+    monitor.receive(rssi: -90, at: 5)
+    #expect(monitor.tick(at: 15, secondsSinceInput: 0).isEmpty)
+    #expect(monitor.tick(at: 22, secondsSinceInput: 7).isEmpty)
+    #expect(monitor.tick(at: 23, secondsSinceInput: 8) == [.proposeLock(.fadedSignal)])
+}
+
+@Test func inputHoldsOffAWeakSignalUntilItStops() {
+    var monitor = ready()
+    monitor.receive(rssi: -50, at: 0)
+    for time in 5 ... 20 {
+        monitor.receive(rssi: -90, at: Double(time))
+        #expect(monitor.tick(at: Double(time), secondsSinceInput: 0).isEmpty)
+    }
+    #expect(monitor.tick(at: 21, secondsSinceInput: 5) == [.proposeLock(.weakSignal)])
+}
+
+@Test func inputNeverHoldsOffAMissingWatch() {
+    var monitor = ready()
+    monitor.receive(rssi: -50, at: 0)
+    monitor.receive(rssi: -90, at: 5)
+    #expect(monitor.tick(at: 34, secondsSinceInput: 0).isEmpty)
+    #expect(monitor.tick(at: 35, secondsSinceInput: 0) == [.proposeLock(.missingSignal)])
 }
 
 @Test func recoveryCancelsDeparture() {
